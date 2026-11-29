@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My complaints - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head"><div><h1>My complaints</h1><p>Submit a complaint and follow it until it is resolved.</p></div></div>
+    <div class="cols">
+      <div class="card stick">
+        <h2>New complaint</h2>
+        <form id="form">
+          <label for="title">Title</label><input id="title" required maxlength="100">
+          <div class="row tight">
+            <div><label for="cat">Category</label><select id="cat"></select></div>
+            <div><label for="pri">Priority</label><select id="pri"></select></div>
+          </div>
+          <label for="loc">Location</label><input id="loc" placeholder="e.g. Hostel H, room 210" required>
+          <label for="desc">Description</label><textarea id="desc" required></textarea>
+          <div class="actions"><button type="submit">Submit complaint</button></div>
+        </form>
+      </div>
+      <div id="list"></div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, addDoc, query, where, onSnapshot, serverTimestamp,
+         esc, toast, tms, fmt, badge, options, ticketCode, stepper, timeline, COMPLAINT_CATS, PRIORITIES } from "./js/common.js";
+const { user, profile } = await requireAuth(["student", "faculty"], "complaints");
+const $ = id => document.getElementById(id);
+$("cat").innerHTML = options(COMPLAINT_CATS);
+$("pri").innerHTML = options(PRIORITIES);
+$("pri").value = "Medium";
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await addDoc(collection(db, "complaints"), {
+      ticket: ticketCode(), userId: user.uid, userName: profile.name, userEmail: profile.email,
+      title: $("title").value.trim(), category: $("cat").value, priority: $("pri").value, location: $("loc").value.trim(),
+      description: $("desc").value.trim(), status: "Pending", assignedTo: "", assignedName: "", notes: [],
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+    });
+    e.target.reset(); $("pri").value = "Medium"; toast("Complaint submitted");
+  } catch (err) { toast("Could not submit: " + err.message); }
+};
+
+onSnapshot(query(collection(db, "complaints"), where("userId", "==", user.uid)), snap => {
+  const rows = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  $("list").innerHTML = rows.length ? rows.map(c => {
+    const p = c.priority || "Low";
+    return `<div class="tk p${esc(p)}">
+      <div class="top">
+        <div><div class="code">${esc(c.ticket || "")}</div><h3>${esc(c.title)}</h3></div>
+        <div class="badges">${badge(p, "p" + p)}${badge(c.status)}</div>
+      </div>
+      <div class="meta"><span>${esc(c.category)}</span><span>${esc(c.location)}</span><span>${fmt(c)}</span>${c.assignedName ? `<span>Handled by ${esc(c.assignedName)}</span>` : ""}</div>
+      <p>${esc(c.description)}</p>
+      ${stepper(c.status)}
+      ${timeline(c)}
+    </div>`;
+  }).join("") : `<div class="empty">No complaints yet. Fill in the form to submit your first one.</div>`;
+});
+</script>
+</body>
+</html>

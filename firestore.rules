@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin() { return signedIn() && myRole() == 'admin'; }
+    function isFaculty() { return signedIn() && myRole() in ['faculty', 'mentor']; }
+
+    // Users: students self-register. Faculty must supply the faculty code.
+    // Admin role can only be set manually in the console (or by an existing admin).
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+                    && (request.resource.data.role == 'student'
+                        || (request.resource.data.role == 'faculty'
+                            && request.resource.data.get('facultyCode', '') == 'FAC2026'));
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Complaints: owner reads own; assigned faculty reads/updates assigned; admin everything.
+    match /complaints/{id} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid
+                  || isAdmin()
+                  || (isFaculty() && resource.data.assignedTo == request.auth.uid));
+      allow create: if signedIn() && ((request.resource.data.userId == request.auth.uid
+                    && request.resource.data.status == 'Pending') || isAdmin());
+      allow update: if isAdmin()
+                    || (isFaculty() && resource.data.get('assignedTo', '') == request.auth.uid
+                        && request.resource.data.get('assignedTo', '') == resource.data.get('assignedTo', ''));
+      allow delete: if isAdmin();
+    }
+
+    // Lost & Found items: all signed-in users can browse.
+    match /lostFound/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Claims on Lost & Found items.
+    match /claims/{id} {
+      allow read: if signedIn() && (resource.data.itemOwnerId == request.auth.uid
+                  || resource.data.claimantId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && request.resource.data.claimantId == request.auth.uid;
+      allow update, delete: if signedIn() && (resource.data.itemOwnerId == request.auth.uid || isAdmin());
+    }
+
+    // Mentorship / tutoring posts (offers and requests).
+    match /mentorship/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Connection requests on mentorship posts.
+    match /mentorRequests/{id} {
+      allow read: if signedIn() && (resource.data.fromId == request.auth.uid
+                  || resource.data.postOwnerId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && request.resource.data.fromId == request.auth.uid;
+      allow update: if signedIn() && (resource.data.postOwnerId == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+  }
+}

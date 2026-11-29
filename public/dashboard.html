@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head">
+      <div><h1 id="hello"></h1><p id="sub"></p></div>
+      <a class="btn" id="cta"></a>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="cols wide">
+      <div class="card"><h2 id="recentTitle">Recent complaints</h2><div id="recent"></div></div>
+      <div id="mods"></div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, query, where, getDocs, esc, badge, kpi, tms, icon } from "./js/common.js";
+const { user, profile } = await requireAuth(null, "dashboard");
+const role = profile.role;
+const $ = id => document.getElementById(id);
+
+$("hello").textContent = "Welcome back, " + profile.name.split(" ")[0];
+const cfg = {
+  admin: ["Here is how complaints stand across the campus.", "Open admin panel", "admin.html", "admin.html"],
+  faculty: ["Complaints assigned to you appear here.", "Open assigned queue", "faculty.html", "faculty.html"],
+  student: ["Here is where your requests stand today.", "New complaint", "complaints.html", "complaints.html"]
+}[role];
+$("sub").textContent = cfg[0]; $("cta").textContent = cfg[1]; $("cta").href = cfg[2];
+
+const cq = role === "admin" ? collection(db, "complaints")
+  : role === "faculty" ? query(collection(db, "complaints"), where("assignedTo", "==", user.uid))
+  : query(collection(db, "complaints"), where("userId", "==", user.uid));
+const [cs, lf, mt] = await Promise.all([getDocs(cq), getDocs(collection(db, "lostFound")), getDocs(collection(db, "mentorship"))]);
+const comps = cs.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+const n = s => comps.filter(c => c.status === s).length;
+const inProg = n("Assigned") + n("In Progress");
+const res = n("Resolved");
+const openItems = lf.docs.filter(d => d.data().status === "Open").length;
+const openPosts = mt.docs.filter(d => d.data().status === "Open").length;
+
+const tiles = [
+  kpi(role === "admin" ? "Total" : role === "faculty" ? "Assigned to me" : "My complaints", comps.length, "list"),
+  kpi("Pending", n("Pending"), "clock", "warn"),
+  kpi("In progress", inProg, "inbox", "info"),
+  kpi("Resolved", res, "check", "ok")
+];
+if (role === "admin") tiles.push(kpi("Resolution rate", comps.length ? Math.round(res * 100 / comps.length) + "%" : "0%", "pct", "ok"));
+$("kpis").innerHTML = tiles.join("");
+
+$("recentTitle").textContent = role === "faculty" ? "Latest assigned to you" : role === "admin" ? "Latest complaints" : "Recent complaints";
+$("recent").innerHTML = comps.length ? comps.slice(0, 6).map(c => `
+  <a class="mini" href="${cfg[3]}" style="color:inherit">
+    <div><div class="code">${esc(c.ticket || "")}</div><b>${esc(c.title)}</b></div>${badge(c.status)}
+  </a>`).join("") : `<div class="empty">${role === "student" ? "You have not submitted any complaints yet. Use New complaint to start." : "Nothing here yet."}</div>`;
+
+const mod = (href, ic, title, text) => `<a class="card modcard" href="${href}"><div class="bub">${icon(ic)}</div><div><h3>${title}</h3><p>${text}</p></div></a>`;
+$("mods").innerHTML =
+  (role !== "admin" ? mod("complaints.html", "ticket", "My complaints", "Submit a complaint and follow it to a fix.") : mod("seed.html", "flask", "Demo data", "Generate sample records for the demo.")) +
+  mod("lostfound.html", "search", "Lost & Found", openItems + " open items. Post one or search.") +
+  mod("mentorship.html", "users", "Mentorship", openPosts + " open posts from peers and faculty.");
+</script>
+</body>
+</html>

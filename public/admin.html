@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin panel - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head">
+      <div><h1>Admin panel</h1><p>Assign complaints, track progress and manage users.</p></div>
+      <button class="sec" id="csv"></button>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="seg"><button id="tabC" class="on" type="button">Complaints</button><button id="tabU" type="button">Users</button></div>
+
+    <section id="secC">
+      <div class="cols even">
+        <div class="card"><h2>By status</h2><div id="byStatus"></div></div>
+        <div class="card"><h2>By category</h2><div id="byCat"></div></div>
+      </div>
+      <div class="tools">
+        <select id="fStatus"></select><select id="fCat"></select><select id="fPri"></select>
+        <input id="fText" placeholder="Search ticket, title or student">
+      </div>
+      <div id="list"></div>
+    </section>
+
+    <section id="secU" style="display:none">
+      <div class="card"><h2>Users</h2><div id="users"></div></div>
+    </section>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, doc, updateDoc, onSnapshot, serverTimestamp, arrayUnion,
+         esc, toast, tms, fmt, badge, options, kpi, icon, stepper, timeline, downloadCSV, COMPLAINT_CATS, STATUSES, PRIORITIES } from "./js/common.js";
+const { user, profile } = await requireAuth(["admin"], "admin");
+const $ = id => document.getElementById(id);
+$("csv").innerHTML = icon("down") + "Export CSV";
+$("fStatus").innerHTML = options(STATUSES, "All statuses");
+$("fCat").innerHTML = options(COMPLAINT_CATS, "All categories");
+$("fPri").innerHTML = options(PRIORITIES, "All priorities");
+
+$("tabC").onclick = () => { $("secC").style.display = ""; $("secU").style.display = "none"; $("tabC").className = "on"; $("tabU").className = ""; };
+$("tabU").onclick = () => { $("secC").style.display = "none"; $("secU").style.display = ""; $("tabC").className = ""; $("tabU").className = "on"; };
+
+let all = [], users = [], stale = false;
+const faculty = () => users.filter(u => u.role === "faculty" || u.role === "mentor");
+
+function filtered() {
+  const s = $("fStatus").value, c = $("fCat").value, p = $("fPri").value, t = $("fText").value.toLowerCase();
+  return all.filter(x => (!s || x.status === s) && (!c || x.category === c) && (!p || x.priority === p) &&
+    (!t || ((x.ticket || "") + " " + x.title + " " + x.userName + " " + x.userEmail).toLowerCase().includes(t)));
+}
+
+function render() {
+  stale = false;
+  const fac = faculty();
+  const rows = filtered();
+  $("list").innerHTML = rows.length ? rows.map(x => {
+    const p = x.priority || "Low";
+    return `<div class="tk p${esc(p)}" data-id="${x.id}">
+      <div class="top"><div><div class="code">${esc(x.ticket || "")}</div><h3>${esc(x.title)}</h3></div>
+        <div class="badges">${badge(p, "p" + p)}${badge(x.status)}</div></div>
+      <div class="meta"><span>${esc(x.category)}</span><span>${esc(x.location)}</span><span>${esc(x.userName)} (${esc(x.userEmail)})</span><span>${fmt(x)}</span></div>
+      <p>${esc(x.description)}</p>${stepper(x.status)}${timeline(x, 3)}
+      <div class="ctl">
+        <select class="as" aria-label="Assign to"><option value="">Unassigned</option>
+          ${fac.map(f => `<option value="${f.id}" ${f.id === x.assignedTo ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
+          ${x.assignedTo && !fac.some(f => f.id === x.assignedTo) ? `<option value="${esc(x.assignedTo)}" selected>${esc(x.assignedName || "Faculty")}</option>` : ""}
+        </select>
+        <select class="st" aria-label="Status">${STATUSES.map(v => `<option ${v === x.status ? "selected" : ""}>${v}</option>`).join("")}</select>
+        <input class="note" placeholder="Add a note for the student">
+        <button class="sm save">Save</button>
+      </div></div>`;
+  }).join("") : `<div class="empty">No complaints match these filters.</div>`;
+}
+["fStatus", "fCat", "fPri"].forEach(i => $(i).onchange = render);
+$("fText").oninput = render;
+$("list").addEventListener("focusout", () => { setTimeout(() => { if (stale && !$("list").contains(document.activeElement)) render(); }, 50); });
+
+$("list").onclick = async e => {
+  if (!e.target.classList.contains("save")) return;
+  const el = e.target.closest(".tk");
+  const x = all.find(c => c.id === el.dataset.id);
+  const asSel = el.querySelector(".as"), assignedTo = asSel.value;
+  const assignedName = assignedTo ? asSel.options[asSel.selectedIndex].text : "";
+  let status = el.querySelector(".st").value;
+  if (assignedTo && status === "Pending") status = "Assigned";
+  let text = el.querySelector(".note").value.trim();
+  if (!text) {
+    const parts = [];
+    if (assignedTo !== (x.assignedTo || "")) parts.push(assignedTo ? "Assigned to " + assignedName + "." : "Unassigned.");
+    if (status !== x.status) parts.push("Status changed to " + status + ".");
+    text = parts.join(" ");
+  }
+  const upd = { status, assignedTo, assignedName, updatedAt: serverTimestamp() };
+  if (text) upd.notes = arrayUnion({ text, by: profile.name, role: "admin", status, at: Date.now() });
+  try { await updateDoc(doc(db, "complaints", x.id), upd); toast("Saved"); }
+  catch (err) { toast("Could not save: " + err.message); }
+};
+
+$("csv").onclick = () => {
+  const rows = [["Ticket", "Title", "Category", "Priority", "Status", "Location", "Student", "Email", "Assigned to", "Created"]];
+  filtered().forEach(x => rows.push([x.ticket || "", x.title, x.category, x.priority || "", x.status, x.location, x.userName, x.userEmail, x.assignedName || "", new Date(tms(x)).toISOString()]));
+  downloadCSV(rows, "complaints.csv"); toast("CSV downloaded");
+};
+
+function bars(el, labels, count, cls) {
+  const max = Math.max(1, ...labels.map(count));
+  el.innerHTML = labels.map(l => {
+    const k = count(l);
+    return `<div class="barrow"><span>${esc(l)}</span><div class="track"><div class="bar ${cls ? cls + l.replace(/\s/g, "") : ""}" style="width:${k / max * 100}%"></div></div><span>${k}</span></div>`;
+  }).join("");
+}
+
+onSnapshot(collection(db, "complaints"), snap => {
+  all = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  const n = s => all.filter(x => x.status === s).length;
+  const rate = all.length ? Math.round(n("Resolved") * 100 / all.length) + "%" : "0%";
+  $("kpis").innerHTML = kpi("Total", all.length, "list") + kpi("Pending", n("Pending"), "clock", "warn") +
+    kpi("In progress", n("Assigned") + n("In Progress"), "inbox", "info") + kpi("Resolved", n("Resolved"), "check", "ok") + kpi("Resolution rate", rate, "pct", "ok");
+  bars($("byStatus"), STATUSES, s => n(s), "s-");
+  bars($("byCat"), COMPLAINT_CATS, c => all.filter(x => x.category === c).length, "");
+  if ($("list").contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) { stale = true; return; }
+  render();
+});
+
+onSnapshot(collection(db, "users"), snap => {
+  users = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  $("users").innerHTML = `<table><tr><th>Name</th><th>Email</th><th>Roll</th><th>Role</th></tr>` +
+    users.map(u => {
+      const r = u.role === "mentor" ? "faculty" : u.role;
+      return `<tr data-id="${u.id}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.roll)}</td>
+      <td><select class="role" aria-label="Role">${["student", "faculty", "admin"].map(v => `<option ${v === r ? "selected" : ""}>${v}</option>`).join("")}</select></td></tr>`;
+    }).join("") + `</table>`;
+  if (all.length && !(document.activeElement && $("list").contains(document.activeElement))) render();
+});
+$("users").onchange = async e => {
+  if (!e.target.classList.contains("role")) return;
+  const id = e.target.closest("tr").dataset.id;
+  if (id === user.uid && e.target.value !== "admin" && !confirm("Remove your own admin access?")) { location.reload(); return; }
+  try { await updateDoc(doc(db, "users", id), { role: e.target.value }); toast("Role updated"); }
+  catch (err) { toast("Could not update: " + err.message); }
+};
+</script>
+</body>
+</html>

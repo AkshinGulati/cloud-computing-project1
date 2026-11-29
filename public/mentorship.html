@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mentorship - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head"><div><h1>Mentorship &amp; tutoring</h1><p>Offer to teach a subject or ask for help, then connect with a peer.</p></div></div>
+    <div class="cols wide">
+      <div>
+        <div class="tools">
+          <select id="fType"><option value="">Offers and requests</option><option value="offer">Offers</option><option value="request">Requests</option></select>
+          <select id="fMode"></select>
+          <input id="fText" placeholder="Search subject">
+        </div>
+        <div id="list"></div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>Create a post</h2>
+          <form id="form">
+            <label for="type">I want to</label>
+            <select id="type"><option value="offer">Offer help (mentor or tutor)</option><option value="request">Request help (learner)</option></select>
+            <label for="subject">Subject or skill</label><input id="subject" required maxlength="80" placeholder="e.g. Data Structures">
+            <div class="row tight">
+              <div><label for="mode">Mode</label><select id="mode"></select></div>
+              <div><label for="avail">Availability</label><input id="avail" placeholder="e.g. Weekdays after 5 PM"></div>
+            </div>
+            <label for="desc">Details</label><textarea id="desc" required></textarea>
+            <div class="actions"><button type="submit">Post</button></div>
+          </form>
+        </div>
+        <div class="card"><h2>Requests to me</h2><div id="inbox"><div class="empty">Nothing yet.</div></div></div>
+        <div class="card"><h2>My sent requests</h2><div id="sent"><div class="empty">Nothing yet.</div></div></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp,
+         esc, toast, tms, fmt, badge, options, MODES } from "./js/common.js";
+const { user, profile } = await requireAuth(null, "mentorship");
+const $ = id => document.getElementById(id);
+$("mode").innerHTML = options(MODES);
+$("fMode").innerHTML = options(MODES, "Any mode");
+$("type").value = profile.role === "faculty" ? "offer" : "request";
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await addDoc(collection(db, "mentorship"), {
+      userId: user.uid, userName: profile.name, userEmail: profile.email, userRole: profile.role,
+      type: $("type").value, subject: $("subject").value.trim(), mode: $("mode").value, availability: $("avail").value.trim(),
+      description: $("desc").value.trim(), status: "Open", createdAt: serverTimestamp()
+    });
+    e.target.reset(); toast("Posted");
+  } catch (err) { toast("Could not post: " + err.message); }
+};
+
+let posts = [];
+function render() {
+  const t = $("fType").value, m = $("fMode").value, q = $("fText").value.toLowerCase();
+  const rows = posts.filter(p => (!t || p.type === t) && (!m || p.mode === m) && (!q || p.subject.toLowerCase().includes(q)));
+  $("list").innerHTML = rows.length ? rows.map(p => {
+    const mine = p.userId === user.uid;
+    return `<div class="item" data-id="${p.id}">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><h3>${esc(p.subject)}</h3>
+        <span style="display:flex;gap:6px">${badge(p.type === "offer" ? "Offer" : "Request", p.type)}${badge(p.status)}</span></div>
+      <div class="meta"><span>${esc(p.userName)} ${badge(p.userRole === "mentor" ? "faculty" : (p.userRole || "student"))}</span>${p.mode ? `<span>${esc(p.mode)}</span>` : ""}<span>${esc(p.availability || "Flexible")}</span><span>${fmt(p)}</span></div>
+      <p style="margin:6px 0">${esc(p.description)}</p>
+      <div class="actions" style="margin-top:10px">
+        ${!mine && p.status === "Open" ? `<button class="sm connect">Connect</button>` : ""}
+        ${mine && p.status === "Open" ? `<button class="sm sec close">Close post</button>` : ""}
+        ${mine ? `<button class="sm danger del">Delete</button>` : ""}
+      </div></div>`;
+  }).join("") : `<div class="empty">No posts match. Create one using the form.</div>`;
+}
+["fType", "fMode"].forEach(i => $(i).onchange = render);
+$("fText").oninput = render;
+
+$("list").onclick = async e => {
+  const el = e.target.closest(".item"); if (!el) return;
+  const p = posts.find(x => x.id === el.dataset.id);
+  try {
+    if (e.target.classList.contains("connect")) {
+      const msg = prompt("Short message to " + p.userName + ":");
+      if (msg === null) return;
+      await addDoc(collection(db, "mentorRequests"), {
+        postId: p.id, postSubject: p.subject, postOwnerId: p.userId, postOwnerEmail: p.userEmail,
+        fromId: user.uid, fromName: profile.name, fromEmail: profile.email, message: msg.trim(),
+        status: "Pending", createdAt: serverTimestamp()
+      });
+      toast("Request sent");
+    } else if (e.target.classList.contains("close")) {
+      await updateDoc(doc(db, "mentorship", p.id), { status: "Closed" }); toast("Post closed");
+    } else if (e.target.classList.contains("del")) {
+      if (confirm("Delete this post?")) { await deleteDoc(doc(db, "mentorship", p.id)); toast("Deleted"); }
+    }
+  } catch (err) { toast("Could not complete: " + err.message); }
+};
+
+onSnapshot(collection(db, "mentorship"), snap => {
+  posts = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  render();
+});
+
+onSnapshot(query(collection(db, "mentorRequests"), where("postOwnerId", "==", user.uid)), snap => {
+  const rs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  $("inbox").innerHTML = rs.length ? rs.map(r => `<div class="item" data-id="${r.id}">
+    <div style="display:flex;justify-content:space-between;gap:8px"><h3>${esc(r.postSubject)}</h3>${badge(r.status)}</div>
+    <div class="meta"><span>${esc(r.fromName)}</span><span>${esc(r.fromEmail)}</span><span>${fmt(r)}</span></div><div>${esc(r.message)}</div>
+    ${r.status === "Pending" ? `<div class="actions" style="margin-top:10px"><button class="sm acc">Accept</button><button class="sm sec dec">Decline</button></div>` : ""}
+  </div>`).join("") : `<div class="empty">Nothing yet.</div>`;
+});
+$("inbox").onclick = async e => {
+  const el = e.target.closest(".item"); if (!el) return;
+  const status = e.target.classList.contains("acc") ? "Accepted" : e.target.classList.contains("dec") ? "Declined" : null;
+  if (!status) return;
+  try { await updateDoc(doc(db, "mentorRequests", el.dataset.id), { status }); toast(status); }
+  catch (err) { toast("Could not update: " + err.message); }
+};
+
+onSnapshot(query(collection(db, "mentorRequests"), where("fromId", "==", user.uid)), snap => {
+  const rs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  $("sent").innerHTML = rs.length ? rs.map(r => `<div class="item">
+    <div style="display:flex;justify-content:space-between;gap:8px"><h3>${esc(r.postSubject)}</h3>${badge(r.status)}</div>
+    <div class="meta"><span>${fmt(r)}</span></div>
+    ${r.status === "Accepted" ? `<div class="reply">Accepted. Contact them at ${esc(r.postOwnerEmail)}.</div>` : ""}
+  </div>`).join("") : `<div class="empty">Nothing yet.</div>`;
+});
+</script>
+</body>
+</html>

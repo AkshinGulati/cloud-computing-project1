@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campus Services: sign in</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="auth">
+  <section class="hero">
+    <div class="brandrow"><i id="logoIc"></i>Campus Services</div>
+    <div class="mid">
+      <h1>One place for everything on campus.</h1>
+      <p>Report a problem and follow it to a fix, find what you lost, or get help from a peer who has been there.</p>
+      <div class="mock">
+        <div class="code">CMS-482913</div>
+        <h3>Wi-Fi very slow in Hostel H</h3>
+        <div class="meta"><span>IT / Wi-Fi</span><span>Hostel H</span><span class="badge b-pHigh">High</span></div>
+        <div class="steps"><div class="step done">Pending</div><div class="step cur">Assigned</div><div class="step">In Progress</div><div class="step">Resolved</div></div>
+      </div>
+      <div class="feat" id="feat"></div>
+    </div>
+    <div class="foot">Cloud Computing project, Lab L430. Runs on Google Firebase.</div>
+  </section>
+
+  <section class="formside">
+    <div class="box">
+      <div class="seg" role="tablist">
+        <button id="tabLogin" class="on" type="button">Log in</button>
+        <button id="tabReg" type="button">Create account</button>
+      </div>
+
+      <form id="loginForm">
+        <h2>Welcome back</h2>
+        <p class="sub">Log in with your institute email.</p>
+        <label for="lEmail">Email</label><input type="email" id="lEmail" autocomplete="email" placeholder="you@thapar.edu" required>
+        <label for="lPass">Password</label><input type="password" id="lPass" autocomplete="current-password" required minlength="6">
+        <div class="actions"><button type="submit" style="width:100%">Log in</button></div>
+      </form>
+
+      <form id="regForm" style="display:none">
+        <h2>Create your account</h2>
+        <p class="sub">It takes under a minute.</p>
+        <label>I am a</label>
+        <div class="rolecards" id="roleCards"></div>
+        <div id="codeWrap" style="display:none"><label for="rCode">Faculty code</label><input id="rCode" placeholder="Ask your administrator"></div>
+        <label for="rName">Full name</label><input id="rName" autocomplete="name" required>
+        <label for="rEmail">Email</label><input type="email" id="rEmail" autocomplete="email" placeholder="you@thapar.edu" required>
+        <div class="row">
+          <div><label for="rPass">Password</label><input type="password" id="rPass" autocomplete="new-password" required minlength="6"></div>
+          <div><label for="rRoll">Roll number</label><input id="rRoll" placeholder="Optional"></div>
+        </div>
+        <div class="actions"><button type="submit" style="width:100%">Create account</button></div>
+      </form>
+      <div class="msg" id="msg" role="alert"></div>
+      <div class="help"><span>Students can register straight away.</span><span>Faculty need the faculty code from the administrator.</span></div>
+    </div>
+  </section>
+</div>
+
+<script type="module">
+import { auth, db, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+         doc, setDoc, serverTimestamp, icon } from "./js/common.js";
+
+const $ = id => document.getElementById(id);
+$("logoIc").innerHTML = icon("hand");
+$("feat").innerHTML = [
+  ["ticket", "Complaints with a paper trail", "Every ticket has a code, a status and a note history."],
+  ["search", "Lost and found, matched", "Post an item and see likely matches straight away."],
+  ["users", "Peer mentorship", "Offer help in a subject or ask for it."]
+].map(f => `<div><div class="bub">${icon(f[0])}</div><div><b>${f[1]}</b><span>${f[2]}</span></div></div>`).join("");
+
+// role picker cards
+let role = "student";
+const ROLES = [["student", "users", "Student", "Submit complaints, post items, find mentors"],
+               ["faculty", "inbox", "Faculty", "Resolve assigned complaints, mentor students"]];
+function drawRoles() {
+  $("roleCards").innerHTML = ROLES.map(r => `<div class="rc ${r[0] === role ? "on" : ""}" data-r="${r[0]}" role="radio" aria-checked="${r[0] === role}" tabindex="0">
+    <div class="bub">${icon(r[1])}</div><div><b>${r[2]}</b><span>${r[3]}</span></div></div>`).join("");
+  $("codeWrap").style.display = role === "faculty" ? "" : "none";
+}
+$("roleCards").onclick = e => { const c = e.target.closest(".rc"); if (c) { role = c.dataset.r; drawRoles(); } };
+$("roleCards").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { const c = e.target.closest(".rc"); if (c) { e.preventDefault(); role = c.dataset.r; drawRoles(); } } };
+drawRoles();
+
+let registering = false;
+onAuthStateChanged(auth, u => { if (u && !registering) location.href = "dashboard.html"; });
+
+function show(login) {
+  $("loginForm").style.display = login ? "" : "none";
+  $("regForm").style.display = login ? "none" : "";
+  $("tabLogin").className = login ? "on" : "";
+  $("tabReg").className = login ? "" : "on";
+  $("msg").textContent = "";
+}
+$("tabLogin").onclick = () => show(true);
+$("tabReg").onclick = () => show(false);
+
+const nice = c => ({
+  "auth/invalid-credential": "Wrong email or password.", "auth/invalid-email": "Enter a valid email address.",
+  "auth/email-already-in-use": "An account with this email already exists. Log in instead.",
+  "auth/weak-password": "Use a password with at least 6 characters.", "auth/too-many-requests": "Too many attempts. Try again in a few minutes."
+}[c] || "Something went wrong (" + c + ").");
+
+$("loginForm").onsubmit = async e => {
+  e.preventDefault();
+  try { await signInWithEmailAndPassword(auth, $("lEmail").value, $("lPass").value); location.href = "dashboard.html"; }
+  catch (err) { $("msg").textContent = nice(err.code); }
+};
+
+$("regForm").onsubmit = async e => {
+  e.preventDefault();
+  registering = true;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, $("rEmail").value, $("rPass").value);
+    const data = { name: $("rName").value.trim(), email: $("rEmail").value.trim(), roll: $("rRoll").value.trim(), role, createdAt: serverTimestamp() };
+    if (role === "faculty") data.facultyCode = $("rCode").value.trim();
+    try { await setDoc(doc(db, "users", cred.user.uid), data); }
+    catch (err) {
+      await cred.user.delete();
+      registering = false;
+      $("msg").textContent = role === "faculty" ? "That faculty code is not valid. Check it with your administrator." : "Could not create the profile. Try again.";
+      return;
+    }
+    location.href = "dashboard.html";
+  } catch (err) {
+    registering = false;
+    $("msg").textContent = nice(err.code || "unknown");
+  }
+};
+</script>
+</body>
+</html>

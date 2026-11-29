@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assigned queue - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head"><div><h1>Assigned queue</h1><p>Complaints the administrator has assigned to you. Update the status and leave a note for the student.</p></div></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="tools"><select id="fStatus"></select><input id="fText" placeholder="Search ticket, title or student"></div>
+    <div id="list"></div>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, doc, updateDoc, query, where, onSnapshot, serverTimestamp, arrayUnion,
+         esc, toast, tms, fmt, badge, options, kpi, stepper, timeline, STATUSES } from "./js/common.js";
+const { user, profile } = await requireAuth(["faculty"], "faculty");
+const $ = id => document.getElementById(id);
+$("fStatus").innerHTML = options(STATUSES, "All statuses");
+const SET = ["Assigned", "In Progress", "Resolved", "Rejected"];
+
+let all = [], stale = false;
+function render() {
+  stale = false;
+  const s = $("fStatus").value, t = $("fText").value.toLowerCase();
+  const rows = all.filter(x => (!s || x.status === s) && (!t || ((x.ticket || "") + " " + x.title + " " + x.userName).toLowerCase().includes(t)));
+  $("list").innerHTML = rows.length ? rows.map(x => {
+    const p = x.priority || "Low";
+    return `<div class="tk p${esc(p)}" data-id="${x.id}">
+      <div class="top"><div><div class="code">${esc(x.ticket || "")}</div><h3>${esc(x.title)}</h3></div>
+        <div class="badges">${badge(p, "p" + p)}${badge(x.status)}</div></div>
+      <div class="meta"><span>${esc(x.category)}</span><span>${esc(x.location)}</span><span>${esc(x.userName)}</span><span>${fmt(x)}</span></div>
+      <p>${esc(x.description)}</p>${stepper(x.status)}${timeline(x, 3)}
+      <div class="ctl">
+        <select class="st">${SET.map(v => `<option ${v === x.status ? "selected" : ""}>${v}</option>`).join("")}</select>
+        <input class="note" placeholder="Add a note for the student">
+        <button class="sm save">Save</button>
+      </div></div>`;
+  }).join("") : `<div class="empty">Nothing in your queue yet. The administrator assigns complaints to you.</div>`;
+}
+$("fStatus").onchange = render; $("fText").oninput = render;
+$("list").addEventListener("focusout", () => { setTimeout(() => { if (stale && !$("list").contains(document.activeElement)) render(); }, 50); });
+
+$("list").onclick = async e => {
+  if (!e.target.classList.contains("save")) return;
+  const el = e.target.closest(".tk");
+  const status = el.querySelector(".st").value;
+  const text = el.querySelector(".note").value.trim() || ("Status changed to " + status + ".");
+  try {
+    await updateDoc(doc(db, "complaints", el.dataset.id), {
+      status, updatedAt: serverTimestamp(),
+      notes: arrayUnion({ text, by: profile.name, role: "faculty", status, at: Date.now() })
+    });
+    toast("Saved");
+  } catch (err) { toast("Could not save: " + err.message); }
+};
+
+onSnapshot(query(collection(db, "complaints"), where("assignedTo", "==", user.uid)), snap => {
+  all = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  const n = s => all.filter(x => x.status === s).length;
+  $("kpis").innerHTML = kpi("Assigned to me", all.length, "list") + kpi("Open", n("Assigned") + n("In Progress") + n("Pending"), "clock", "warn") +
+    kpi("Resolved", n("Resolved"), "check", "ok") + kpi("Rejected", n("Rejected"), "inbox", "info");
+  if ($("list").contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) { stale = true; return; }
+  render();
+});
+</script>
+</body>
+</html>

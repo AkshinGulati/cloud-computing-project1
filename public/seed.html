@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo data - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head"><div><h1>Demo data</h1><p>Admin only. Creates sample records so the dashboards, filters and charts look realistic. Every record is tagged <code>seed</code>, so you can remove them all with one click.</p></div></div>
+    <div class="card" style="max-width:640px">
+      <div class="row tight">
+        <div><label for="nC">Complaints</label><input type="number" id="nC" value="60" min="0" max="200"></div>
+        <div><label for="nL">Lost &amp; Found items</label><input type="number" id="nL" value="40" min="0" max="200"></div>
+        <div><label for="nM">Mentorship posts</label><input type="number" id="nM" value="30" min="0" max="200"></div>
+      </div>
+      <div class="actions"><button id="go">Generate sample data</button><button class="danger" id="wipe">Delete all sample data</button></div>
+      <div class="meta" id="log" style="display:block;margin-top:14px"></div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, doc, getDocs, query, where, writeBatch, Timestamp, toast,
+         ticketCode, COMPLAINT_CATS, ITEM_CATS, MODES } from "./js/common.js";
+const { user } = await requireAuth(["admin"], "seed");
+const $ = id => document.getElementById(id);
+const log = m => { $("log").innerHTML += m + "<br>"; };
+
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pastTs = days => Timestamp.fromMillis(Date.now() - Math.random() * days * 864e5);
+const first = ["Aarav", "Ananya", "Rohan", "Priya", "Kabir", "Isha", "Vihaan", "Meera", "Arjun", "Sneha", "Karan", "Diya", "Rahul", "Neha", "Aditya", "Simran", "Yash", "Pooja", "Harsh", "Tanvi"];
+const last = ["Sharma", "Verma", "Singh", "Gupta", "Mehta", "Kapoor", "Joshi", "Malhotra", "Bansal", "Chopra", "Arora", "Sethi"];
+const person = () => { const n = pick(first) + " " + pick(last); return { n, e: n.toLowerCase().replace(" ", ".") + rint(10, 99) + "@thapar.edu" }; };
+const FAC = ["Dr. R. Kapoor", "Prof. S. Mehra", "Dr. A. Bansal", "Prof. N. Gill"];
+const wpick = pairs => { let r = Math.random() * pairs.reduce((s, p) => s + p[1], 0); for (const p of pairs) { if ((r -= p[1]) <= 0) return p[0]; } return pairs[0][0]; };
+
+const C_TITLES = {
+  "Hostel": ["Water cooler not working", "Room fan broken", "Mess food quality", "Hot water not available", "Broken window latch"],
+  "Infrastructure": ["Broken bench in corridor", "Leaking roof in classroom", "Damaged road near gate", "Streetlight not working", "Lift stuck frequently"],
+  "Academic": ["Timetable clash", "Marks not updated on portal", "Lab equipment shortage", "Projector not working in class", "Attendance record mismatch"],
+  "Library": ["AC not working in reading hall", "Books not available", "Too noisy on 2nd floor", "Printer out of order"],
+  "Canteen": ["Overpricing of items", "Hygiene issue", "Long waiting time", "Stale food served"],
+  "IT / Wi-Fi": ["Wi-Fi very slow in hostel", "Portal login failing", "Lab PCs not booting", "Email not syncing"],
+  "Transport": ["Bus arrives late", "Overcrowded bus", "Route change request", "Bus AC not working"],
+  "Other": ["Stray dogs near academic block", "Parking space shortage", "Water logging after rain", "Request for more dustbins"]
+};
+const LOCS = ["Hostel H", "Hostel A", "Library", "Main Canteen", "Block A", "Block C", "Computer Lab", "Main Gate", "Sports Complex", "Admin Block", "Auditorium"];
+const NOTES = ["Forwarded to the concerned department.", "Maintenance team informed.", "Fixed. Please confirm on your side.", "We are looking into this.", "Resolved. Thank you for reporting.", "Duplicate of an existing ticket."];
+const I_NAMES = {
+  "Electronics": ["black earbuds case", "Samsung phone", "laptop charger", "power bank", "smart watch"],
+  "ID / Cards": ["student ID card", "debit card holder", "library card"],
+  "Books": ["data structures textbook", "physics notebook", "calculus book"],
+  "Bags": ["black backpack", "blue laptop bag", "small sling bag"],
+  "Clothing": ["grey hoodie", "college jacket", "scarf"],
+  "Keys": ["hostel room keys", "bike keys with keychain"],
+  "Other": ["steel water bottle", "umbrella", "spectacles case", "calculator"]
+};
+const SUBJECTS = ["Data Structures", "Calculus", "Operating Systems", "DBMS", "Python", "Digital Electronics", "Physics", "Machine Learning", "Cloud Computing", "Web Development", "Public Speaking", "Resume Review"];
+const AVAIL = ["Weekdays after 5 PM", "Weekends", "Evenings", "Flexible", "Mon/Wed 4-6 PM"];
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("log").innerHTML = "";
+  try {
+    const nC = +$("nC").value, nL = +$("nL").value, nM = +$("nM").value;
+    let batch = writeBatch(db), ops = 0;
+    const add = async (col, data) => {
+      batch.set(doc(collection(db, col)), { ...data, seed: true });
+      if (++ops >= 400) { await batch.commit(); batch = writeBatch(db); ops = 0; }
+    };
+    for (let i = 0; i < nC; i++) {
+      const p = person(), cat = pick(COMPLAINT_CATS);
+      const status = wpick([["Pending", 30], ["Assigned", 18], ["In Progress", 18], ["Resolved", 28], ["Rejected", 6]]);
+      const fac = status === "Pending" ? "" : pick(FAC);
+      const created = Date.now() - Math.random() * 30 * 864e5;
+      const notes = fac ? [{ text: "Assigned to " + fac + ".", by: "Administrator", role: "admin", status: "Assigned", at: created + 36e5 }] : [];
+      if (["In Progress", "Resolved", "Rejected"].includes(status)) notes.push({ text: status === "Rejected" ? "Duplicate of an existing ticket." : pick(NOTES), by: fac, role: "faculty", status, at: created + 864e5 });
+      await add("complaints", {
+        ticket: ticketCode() .slice(0, 4) + String(rint(100000, 999999)), userId: "seed_user_" + rint(1, 30), userName: p.n, userEmail: p.e,
+        title: pick(C_TITLES[cat]), category: cat, priority: wpick([["Low", 30], ["Medium", 45], ["High", 25]]), location: pick(LOCS),
+        description: "Reported by " + p.n + ". Needs attention at the earliest.",
+        status, assignedTo: fac ? "seed_fac_" + FAC.indexOf(fac) : "", assignedName: fac, notes,
+        createdAt: Timestamp.fromMillis(created), updatedAt: Timestamp.fromMillis(created + 864e5)
+      });
+    }
+    for (let i = 0; i < nL; i++) {
+      const p = person(), cat = pick(ITEM_CATS), type = Math.random() < 0.5 ? "lost" : "found";
+      const d = new Date(Date.now() - Math.random() * 30 * 864e5);
+      await add("lostFound", {
+        userId: user.uid, userName: p.n, userEmail: p.e, type, name: pick(I_NAMES[cat]), category: cat,
+        location: pick(LOCS), date: d.toISOString().slice(0, 10),
+        description: (type === "lost" ? "Lost near " : "Found near ") + "campus. Contact " + p.n + " to identify.",
+        image: "", status: Math.random() < 0.75 ? "Open" : "Returned", createdAt: Timestamp.fromDate(d)
+      });
+    }
+    for (let i = 0; i < nM; i++) {
+      const p = person(), type = Math.random() < 0.5 ? "offer" : "request";
+      await add("mentorship", {
+        userId: user.uid, userName: p.n, userEmail: p.e, userRole: type === "offer" ? "faculty" : "student",
+        type, subject: pick(SUBJECTS), mode: pick(MODES), availability: pick(AVAIL),
+        description: type === "offer" ? "Happy to help with concepts and practice problems." : "Looking for help to prepare for upcoming tests.",
+        status: Math.random() < 0.85 ? "Open" : "Closed", createdAt: pastTs(30)
+      });
+    }
+    if (ops) await batch.commit();
+    log(`Created ${nC} complaints, ${nL} lost and found items and ${nM} mentorship posts.`);
+    toast("Sample data created");
+  } catch (err) { log("Error: " + err.message); }
+  $("go").disabled = false;
+};
+
+$("wipe").onclick = async () => {
+  if (!confirm("Delete all records tagged as sample data?")) return;
+  $("log").innerHTML = "";
+  try {
+    for (const col of ["complaints", "lostFound", "mentorship"]) {
+      const snap = await getDocs(query(collection(db, col), where("seed", "==", true)));
+      let batch = writeBatch(db), n = 0, total = 0;
+      for (const d of snap.docs) {
+        batch.delete(d.ref); total++;
+        if (++n >= 400) { await batch.commit(); batch = writeBatch(db); n = 0; }
+      }
+      if (n) await batch.commit();
+      log(`Deleted ${total} from ${col}.`);
+    }
+    toast("Sample data deleted");
+  } catch (err) { log("Error: " + err.message); }
+};
+</script>
+</body>
+</html>

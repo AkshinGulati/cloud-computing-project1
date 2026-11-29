@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lost & Found - Campus Services</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="nav"></aside>
+  <main class="main">
+    <div class="head"><div><h1>Lost &amp; Found</h1><p>Post a lost or found item, search the list, and see likely matches for your own posts.</p></div></div>
+    <div class="cols">
+      <div class="card stick">
+        <h2>Post an item</h2>
+        <form id="form">
+          <label for="type">Type</label>
+          <select id="type"><option value="lost">I lost something</option><option value="found">I found something</option></select>
+          <label for="name">Item name</label><input id="name" required maxlength="80">
+          <div class="row tight">
+            <div><label for="cat">Category</label><select id="cat"></select></div>
+            <div><label for="date">Date</label><input type="date" id="date" required></div>
+          </div>
+          <label for="loc">Location</label><input id="loc" required placeholder="e.g. Library, 2nd floor">
+          <label for="desc">Description</label><textarea id="desc" required></textarea>
+          <label for="img">Photo (optional)</label><input type="file" id="img" accept="image/*">
+          <div class="actions"><button type="submit" id="postBtn">Post item</button></div>
+        </form>
+      </div>
+
+      <div>
+        <div class="card" id="claimsCard" style="display:none"><h2>Responses to my items</h2><div id="claims"></div></div>
+        <div class="tools">
+          <select id="fType"><option value="">Lost and found</option><option value="lost">Lost only</option><option value="found">Found only</option></select>
+          <select id="fCat"></select>
+          <input id="fText" placeholder="Search name, place or description">
+        </div>
+        <div class="grid g2" id="list"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import { db, requireAuth, collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp,
+         esc, toast, tms, fmt, badge, options, compressImage, ITEM_CATS } from "./js/common.js";
+const { user, profile } = await requireAuth(null, "lostfound");
+const $ = id => document.getElementById(id);
+$("cat").innerHTML = options(ITEM_CATS);
+$("fCat").innerHTML = options(ITEM_CATS, "All categories");
+$("date").valueAsDate = new Date();
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  $("postBtn").disabled = true;
+  try {
+    const image = await compressImage($("img").files[0]);
+    await addDoc(collection(db, "lostFound"), {
+      userId: user.uid, userName: profile.name, userEmail: profile.email,
+      type: $("type").value, name: $("name").value.trim(), category: $("cat").value,
+      location: $("loc").value.trim(), date: $("date").value, description: $("desc").value.trim(),
+      image, status: "Open", createdAt: serverTimestamp()
+    });
+    e.target.reset(); $("date").valueAsDate = new Date(); toast("Item posted");
+  } catch (err) { toast("Could not post: " + err.message); }
+  $("postBtn").disabled = false;
+};
+
+// ---- simple match scoring between a lost item and a found item ----
+const words = s => new Set(String(s).toLowerCase().split(/\W+/).filter(w => w.length > 3));
+function score(a, b) {
+  let s = 0;
+  if (a.category === b.category) s += 2;
+  const wa = new Set([...words(a.name), ...words(a.description)]);
+  [...words(b.name), ...words(b.description)].forEach(w => { if (wa.has(w)) s += 1; });
+  if (String(a.location).toLowerCase() === String(b.location).toLowerCase()) s += 1;
+  return s;
+}
+
+let items = [];
+function render() {
+  const t = $("fType").value, c = $("fCat").value, q = $("fText").value.toLowerCase();
+  const rows = items.filter(i => (!t || i.type === t) && (!c || i.category === c) &&
+    (!q || (i.name + " " + i.location + " " + i.description).toLowerCase().includes(q)));
+  $("list").innerHTML = rows.length ? rows.map(i => {
+    const mine = i.userId === user.uid;
+    let matchHtml = "";
+    if (mine && i.status === "Open") {
+      const m = items.filter(o => o.type !== i.type && o.status === "Open" && o.userId !== user.uid && score(i, o) >= 3)
+        .sort((a, b) => score(i, b) - score(i, a)).slice(0, 3);
+      if (m.length) matchHtml = `<div class="match"><b>Possible matches</b><br>${m.map(o => `${esc(o.name)} (${esc(o.type)}, ${esc(o.location)}) posted by ${esc(o.userName)}`).join("<br>")}</div>`;
+    }
+    return `<div class="item p" data-id="${i.id}">
+      ${i.image ? `<img class="thumb" src="${i.image}" alt="Photo of ${esc(i.name)}">` : ""}
+      <div class="body">
+        <div class="top" style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><h3>${esc(i.name)}</h3><span style="display:flex;gap:6px">${badge(i.type, i.type)}${badge(i.status)}</span></div>
+        <div class="meta"><span>${esc(i.category)}</span><span>${esc(i.location)}</span><span>${esc(i.date)}</span><span>by ${esc(i.userName)}</span></div>
+        <p style="margin:6px 0">${esc(i.description)}</p>${matchHtml}
+        <div class="actions" style="margin-top:12px">
+          ${!mine && i.status === "Open" ? `<button class="sm claim">${i.type === "found" ? "This might be mine" : "I found this"}</button>` : ""}
+          ${mine && i.status === "Open" ? `<button class="sm sec done">Mark as returned</button>` : ""}
+          ${mine ? `<button class="sm danger del">Delete</button>` : ""}
+        </div>
+      </div></div>`;
+  }).join("") : `<div class="empty" style="grid-column:1/-1">No items match. Post one using the form.</div>`;
+}
+["fType", "fCat"].forEach(i => $(i).onchange = render);
+$("fText").oninput = render;
+
+$("list").onclick = async e => {
+  const el = e.target.closest(".item"); if (!el) return;
+  const item = items.find(i => i.id === el.dataset.id);
+  try {
+    if (e.target.classList.contains("claim")) {
+      const msg = prompt("Message for the owner (describe the item and how to reach you):");
+      if (msg === null) return;
+      await addDoc(collection(db, "claims"), {
+        itemId: item.id, itemName: item.name, itemOwnerId: item.userId, claimantId: user.uid,
+        claimantName: profile.name, claimantEmail: profile.email, message: msg.trim(), createdAt: serverTimestamp()
+      });
+      toast("Message sent to the owner");
+    } else if (e.target.classList.contains("done")) {
+      await updateDoc(doc(db, "lostFound", item.id), { status: "Returned" }); toast("Marked as returned");
+    } else if (e.target.classList.contains("del")) {
+      if (confirm("Delete this item?")) { await deleteDoc(doc(db, "lostFound", item.id)); toast("Deleted"); }
+    }
+  } catch (err) { toast("Could not complete: " + err.message); }
+};
+
+onSnapshot(collection(db, "lostFound"), snap => {
+  items = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  render();
+});
+
+onSnapshot(query(collection(db, "claims"), where("itemOwnerId", "==", user.uid)), snap => {
+  const cs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => tms(b) - tms(a));
+  $("claimsCard").style.display = cs.length ? "" : "none";
+  $("claims").innerHTML = cs.map(c => `<div class="mini" style="display:block"><b>Re: ${esc(c.itemName)}</b>
+    <div class="meta"><span>${esc(c.claimantName)}</span><span>${esc(c.claimantEmail)}</span><span>${fmt(c)}</span></div><div>${esc(c.message)}</div></div>`).join("");
+});
+</script>
+</body>
+</html>
