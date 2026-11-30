@@ -1,6 +1,6 @@
 # Campus Services Portal
 
-Campus Services Portal is a web application I built for my cloud computing project. It brings three everyday campus tasks into one place: reporting issues, finding lost items, and connecting with people for academic support. I used Firebase to see how managed cloud services could handle sign-in, data storage, and real-time updates for a browser-based application.Code for Faulty access is FAC2026
+Campus Services Portal is a web application I built for my cloud computing project. It brings three everyday campus tasks into one place: reporting issues, finding lost items, and connecting with people for academic support. I used Firebase to see how managed cloud services could handle sign-in, data storage, and real-time updates for a browser-based application. Code for Faulty access is FAC2026.
 
 **Live demo:** [Campus Services Portal](https://campus-services-e416e.web.app/)
 
